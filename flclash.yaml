@@ -1,0 +1,108 @@
+# FlClash / Mihomo 日本家宽配置（机场前置 + VPN Gate 日本住宅池）
+# 使用前替换三处占位符：
+#   机场订阅链接占位符（只填在本地文件里，不要提交到公开仓库）
+#   GitHub 用户名占位符（出现两次，全部替换）
+# 客户端内核需 >= Mihomo 1.19.34，否则 OpenVPN 节点不识别。
+# 链路：设备 -> 机场节点（前置）-> 日本家宽节点 -> 网站
+# 日本家宽全灭时断开（fail-closed），不会静默降级成机场机房 IP。
+
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - https://8.8.8.8/dns-query#节点选择
+    - https://1.1.1.1/dns-query#节点选择
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 8.8.8.8
+  default-nameserver:
+    - 223.5.5.5
+
+proxy-providers:
+  airport:
+    type: http
+    url: "__AIRPORT_SUB_URL__"
+    interval: 21600
+    path: ./providers/airport.yaml
+    health-check:
+      enable: true
+      url: "https://1.1.1.1/cdn-cgi/trace"
+      expected-status: 200
+      interval: 180
+      lazy: false
+  jp-main:
+    type: http
+    url: "https://raw.githubusercontent.com/jackwu-cn/vpngate-jp-pool/main/providers/jp-main.yaml"
+    interval: 21600
+    path: ./providers/jp-main.yaml
+    # 经机场前置拉取，避免 raw.githubusercontent.com 直连不通
+    proxy: "前置"
+    override:
+      dialer-proxy: "前置"
+    health-check:
+      enable: false
+  jp-spare:
+    type: http
+    url: "https://raw.githubusercontent.com/jackwu-cn/vpngate-jp-pool/main/providers/jp-spare.yaml"
+    interval: 21600
+    path: ./providers/jp-spare.yaml
+    proxy: "前置"
+    override:
+      dialer-proxy: "前置"
+    health-check:
+      enable: false
+
+proxy-groups:
+  - name: "前置"
+    type: url-test
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
+    tolerance: 100
+    lazy: false
+    use:
+      - airport
+  - name: "家宽自动"
+    type: url-test
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 300
+    tolerance: 100
+    lazy: false
+    use:
+      - jp-main
+  - name: "家宽手动"
+    type: select
+    use:
+      - jp-main
+  - name: "备胎-公共段"
+    type: select
+    use:
+      - jp-spare
+  - name: "日本家宽"
+    type: fallback
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 300
+    lazy: false
+    proxies:
+      - "家宽自动"
+      - REJECT
+  - name: "节点选择"
+    type: select
+    proxies:
+      - "日本家宽"
+      - "家宽手动"
+      - "备胎-公共段"
+      - "前置"
+
+rules:
+  - MATCH,节点选择
